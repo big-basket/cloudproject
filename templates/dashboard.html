@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My Notes - Dashboard</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body>
+
+<nav class="navbar navbar-dark bg-dark mb-4">
+    <div class="container">
+        <span class="navbar-brand mb-0 h1">Secure Note Archivist</span>
+        <a href="/logout" class="btn btn-outline-light btn-sm">Logout</a>
+    </div>
+</nav>
+
+<div class="container">
+    <div class="row">
+        <div class="col-md-4">
+            <div class="card p-3 mb-4">
+                <h5>Upload New Note</h5>
+                <p class="text-muted small">Select a .txt file to upload securely.</p>
+                
+                <form action="/upload" method="POST" enctype="multipart/form-data">
+                    <div class="mb-3">
+                        <input class="form-control" type="file" name="file" accept=".txt" required>
+                    </div>
+                    <button type="submit" class="btn btn-success w-100">Upload File</button>
+                </form>
+            </div>
+        </div>
+
+        <div class="col-md-8">
+            <h4>Your Saved Notes</h4>
+            
+            {% if notes %}
+            <div class="list-group">
+                {% for note in notes %}
+                <a href="/view/{{ note.id }}" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center">
+                    <div>
+                        <h6 class="mb-1">{{ note.filename }}</h6>
+                        <small class="text-muted">Uploaded: {{ note.upload_date }}</small>
+                    </div>
+                    <span class="badge bg-primary rounded-pill">View</span>
+                </a>
+                {% endfor %}
+            </div>
+            {% else %}
+            <div class="alert alert-info">
+                You haven't uploaded any notes yet. Use the form to add one!
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+</body>
+</html>

@@ -71,34 +71,58 @@ def upload_file():
     try:
         file_content = file.read().decode('utf-8')
         
+        word_count = 0 
+        try:
+            analyzer_url = "https://europe-west2-cloudproject-478717.cloudfunctions.net/analyze_note"
+            
+            response = requests.post(analyzer_url, json={"content": file_content})
+            
+            if response.status_code == 200:
+                data = response.json()
+                word_count = data.get('word_count', 0)
+                print(f"Analysis complete: {word_count} words")
+            else:
+                print("Analyzer Error:", response.text)
+        except Exception as e:
+            print(f"Failed to call cloud function: {e}")
         doc_ref = db.collection('note_contents').document()
         doc_ref.set({
             'content': file_content,
             'original_name': file.filename
         })
-        
         firebase_doc_id = doc_ref.id 
 
         conn = get_db_connection()
         cur = conn.cursor()
         
+        # Get User ID
         cur.execute("SELECT id FROM users WHERE firebase_uid = %s", (session['user_uid'],))
         sql_user_id = cur.fetchone()[0]
-        
+
+        # ERROR PREVENTER: We need to make sure the table supports the new column.
+        # This ALTER command adds the column if it's missing.
         cur.execute("""
             CREATE TABLE IF NOT EXISTS notes_metadata (
                 id SERIAL PRIMARY KEY,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 firebase_ref_id VARCHAR(255) NOT NULL UNIQUE,
                 filename VARCHAR(255) NOT NULL,
+                word_count INTEGER DEFAULT 0,  -- <--- New Column
                 upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         """)
-
+        
+        # Try to add the column to existing tables (fails silently if exists)
+        try:
+            cur.execute("ALTER TABLE notes_metadata ADD COLUMN word_count INTEGER DEFAULT 0;")
+        except:
+            conn.rollback() # Ignore error if column exists
+        
+        # Insert with the new word_count
         cur.execute("""
-            INSERT INTO notes_metadata (user_id, firebase_ref_id, filename)
-            VALUES (%s, %s, %s);
-        """, (sql_user_id, firebase_doc_id, file.filename))
+            INSERT INTO notes_metadata (user_id, firebase_ref_id, filename, word_count)
+            VALUES (%s, %s, %s, %s);
+        """, (sql_user_id, firebase_doc_id, file.filename, word_count))
         
         conn.commit()
         cur.close()
@@ -175,7 +199,7 @@ def dashboard():
         sql_user_id = user_row[0]
       
         cur.execute("""
-            SELECT id, filename, upload_date 
+            SELECT id, filename, upload_date, word_count 
             FROM notes_metadata 
             WHERE user_id = %s 
             ORDER BY upload_date DESC;
@@ -188,9 +212,9 @@ def dashboard():
             notes.append({
                 'id': row[0],
                 'filename': row[1],
-                'upload_date': row[2].strftime('%Y-%m-%d %H:%M')
+                'upload_date': row[2].strftime('%Y-%m-%d %H:%M'),
+                'word_count': row[3] 
             })
-            
         cur.close()
         conn.close()
         

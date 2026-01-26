@@ -17,6 +17,9 @@ firebaseConfigData = {
 
 app = Flask(__name__)
 csrf = CSRFProtect(app)
+app.config['SESSION_COOKIE_SECURE'] = True  
+app.config['SESSION_COOKIE_HTTPONLY'] = True 
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax' 
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev_key_for_testing_only")
 
 def get_db_url():

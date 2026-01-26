@@ -10,3 +10,4 @@ adminsdk.json
 .vscode/
 node_modules/
 dist/
+db_url.txt

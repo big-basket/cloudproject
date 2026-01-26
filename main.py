@@ -211,7 +211,7 @@ def dashboard():
         sql_user_id = user_row[0]
       
         cur.execute("""
-            SELECT id, filename, upload_date, word_count 
+            SELECT id, filename, upload_date, word_count, sentiment_score 
             FROM notes_metadata 
             WHERE user_id = %s 
             ORDER BY upload_date DESC;
@@ -225,7 +225,8 @@ def dashboard():
                 'id': row[0],
                 'filename': row[1],
                 'upload_date': row[2].strftime('%Y-%m-%d %H:%M'),
-                'word_count': row[3] 
+                'word_count': row[3],
+                'sentiment': row[4] if row[4] is not None else 0.0 
             })
         cur.close()
         conn.close()

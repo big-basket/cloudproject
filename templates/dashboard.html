@@ -47,13 +47,26 @@
             {% if notes %}
             <div class="list-group">
                 {% for note in notes %}
-                <button onclick="loadNote({{ note.id }})" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center">
+                <div class="list-group-item d-flex justify-content-between align-items-center">
+                    
                     <div>
                         <h6 class="mb-1">{{ note.filename }}</h6>
                         <small class="text-muted">Uploaded: {{ note.upload_date }}</small>
                     </div>
-                    <span class="badge bg-secondary rounded-pill">View</span>
-                </button>
+
+                    <div>
+                        <button onclick="loadNote({{ note.id }})" class="btn btn-sm btn-outline-primary me-2">
+                            View
+                        </button>
+
+                        <form action="/delete_note/{{ note.id }}" method="POST" style="display:inline;">
+                            <button type="submit" class="btn btn-sm btn-outline-danger" onclick="return confirm('Are you sure you want to delete this note?');">
+                                Delete
+                            </button>
+                        </form>
+                    </div>
+
+                </div>
                 {% endfor %}
             </div>
             {% else %}
@@ -71,7 +84,6 @@
         const title = document.getElementById('viewer-filename');
         const content = document.getElementById('viewer-content');
 
-        // Show loading state
         viewer.style.display = 'block';
         title.innerText = "Loading...";
         content.innerText = "Fetching from cloud...";

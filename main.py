@@ -242,6 +242,44 @@ def get_note(note_id):
     except Exception as e:
         return jsonify({'error': str(e)}), 500
     
+
+@app.route('/delete_note/<int:note_id>', methods=['POST'])
+def delete_note(note_id):
+    if 'user_uid' not in session:
+        return redirect(url_for('login'))
+
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+
+        cur.execute("SELECT id FROM users WHERE firebase_uid = %s", (session['user_uid'],))
+        user_row = cur.fetchone()
+        if not user_row:
+            return "User not found", 404
+        sql_user_id = user_row[0]
+
+        cur.execute("SELECT firebase_ref_id FROM notes_metadata WHERE id = %s AND user_id = %s", (note_id, sql_user_id))
+        row = cur.fetchone()
+
+        if row:
+            firebase_ref_id = row[0]
+
+            try:
+                db.collection('note_contents').document(firebase_ref_id).delete()
+            except Exception as e:
+                print(f"Warning: Firebase delete failed or doc missing: {e}")
+
+            cur.execute("DELETE FROM notes_metadata WHERE id = %s", (note_id,))
+            conn.commit()
+            flash("Note deleted successfully.")
+        
+        cur.close()
+        conn.close()
+        return redirect(url_for('dashboard'))
+
+    except Exception as e:
+        return f"Delete failed: {str(e)}"
+    
 @app.route('/login')
 def login():
     return render_template('login.html', firebase_conf=firebaseConfigData)

@@ -4,6 +4,7 @@ from flask import Flask, render_template, request, redirect, url_for, flash, jso
 import firebase_admin
 from firebase_admin import credentials, auth, firestore
 import requests
+from flask_wtf.csrf import CSRFProtect
 
 firebaseConfigData = {
     "apiKey": "AIzaSyAz0rkLMexk1IWZ9fd6OGvmyJRi_wAf2iI",
@@ -15,7 +16,8 @@ firebaseConfigData = {
 }
 
 app = Flask(__name__)
-app.secret_key = "REPLACE_WITH_A_REAL_SECRET_KEY"  
+csrf = CSRFProtect(app)
+app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev_key_for_testing_only")
 
 def get_db_url():
     """
@@ -151,6 +153,7 @@ def register():
     return render_template('register.html', firebase_conf=firebaseConfigData)
 
 @app.route('/auth_sync', methods=['POST'])
+@csrf.exempt
 def auth_sync():
     token = request.json.get('token')
     if not token:
@@ -365,6 +368,21 @@ def logout():
     session.clear()
     
     return redirect(url_for('login'))
+
+@app.route('/check_system')
+def check_system():
+    try:
+        status_url = "https://europe-west2-cloudproject-478717.cloudfunctions.net/system_status"
+        
+        response = requests.get(status_url, timeout=2) # 2 second timeout
+        
+        if response.status_code == 200:
+            return jsonify(response.json())
+        else:
+            return jsonify({"status": "error", "message": "Cloud function offline"}), 503
+            
+    except Exception as e:
+        return jsonify({"status": "offline", "error": str(e)}), 500
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)

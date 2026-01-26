@@ -280,6 +280,44 @@ def delete_note(note_id):
     except Exception as e:
         return f"Delete failed: {str(e)}"
     
+
+@app.route('/rename_note', methods=['POST'])
+def rename_note():
+    if 'user_uid' not in session:
+        return redirect(url_for('login'))
+
+    note_id = request.form.get('note_id')
+    new_filename = request.form.get('new_filename')
+
+    if not note_id or not new_filename:
+        return "Missing data", 400
+
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+
+        cur.execute("SELECT id FROM users WHERE firebase_uid = %s", (session['user_uid'],))
+        user_row = cur.fetchone()
+        if not user_row:
+            return "User not found", 404
+        sql_user_id = user_row[0]
+
+        cur.execute("""
+            UPDATE notes_metadata 
+            SET filename = %s 
+            WHERE id = %s AND user_id = %s
+        """, (new_filename, note_id, sql_user_id))
+        
+        conn.commit()
+        cur.close()
+        conn.close()
+        
+        return redirect(url_for('dashboard'))
+
+    except Exception as e:
+        return f"Rename failed: {str(e)}"
+    
+    
 @app.route('/login')
 def login():
     return render_template('login.html', firebase_conf=firebaseConfigData)

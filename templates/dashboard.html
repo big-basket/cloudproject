@@ -53,6 +53,14 @@
                         <h6 class="mb-1">{{ note.filename }}</h6>
                         <small class="text-muted">Uploaded: {{ note.upload_date }}</small>
                         <strong>{{ note.word_count }} words</strong>
+                        
+                        {% if note.sentiment > 0.25 %}
+                            <span class="badge bg-success">Positive 😊</span>
+                        {% elif note.sentiment < -0.25 %}
+                            <span class="badge bg-danger">Negative 😠</span>
+                        {% else %}
+                            <span class="badge bg-secondary">Neutral 😐</span>
+                        {% endif %}
                     </div>
 
                     <div>

@@ -3,6 +3,7 @@ import psycopg2
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, session
 import firebase_admin
 from firebase_admin import credentials, auth, firestore
+import requests
 
 firebaseConfigData = {
     "apiKey": "AIzaSyAz0rkLMexk1IWZ9fd6OGvmyJRi_wAf2iI",
@@ -69,60 +70,71 @@ def upload_file():
         return "No selected file"
 
     try:
+        # A. Read file content
         file_content = file.read().decode('utf-8')
-        
+
+        # --- NEW CODE: CALL CLOUD FUNCTION ---
         word_count = 0 
+        sentiment = 0.0 # Default if analysis fails
+        
         try:
             analyzer_url = "https://europe-west2-cloudproject-478717.cloudfunctions.net/analyze_note"
             
+            # Send the text to the function
             response = requests.post(analyzer_url, json={"content": file_content})
             
             if response.status_code == 200:
                 data = response.json()
                 word_count = data.get('word_count', 0)
-                print(f"Analysis complete: {word_count} words")
+                sentiment = data.get('sentiment_score', 0.0)
+                print(f"Analysis success: {word_count} words, {sentiment} score")
             else:
                 print("Analyzer Error:", response.text)
         except Exception as e:
             print(f"Failed to call cloud function: {e}")
+        # -------------------------------------
+        
+        # B. Save to Firebase (NoSQL)
         doc_ref = db.collection('note_contents').document()
         doc_ref.set({
             'content': file_content,
             'original_name': file.filename
         })
+        
         firebase_doc_id = doc_ref.id 
 
+        # C. Save to Neon (SQL)
         conn = get_db_connection()
         cur = conn.cursor()
         
-        # Get User ID
         cur.execute("SELECT id FROM users WHERE firebase_uid = %s", (session['user_uid'],))
         sql_user_id = cur.fetchone()[0]
-
-        # ERROR PREVENTER: We need to make sure the table supports the new column.
-        # This ALTER command adds the column if it's missing.
+        
+        # Ensure the table has the new columns (Run this safely every time)
         cur.execute("""
             CREATE TABLE IF NOT EXISTS notes_metadata (
                 id SERIAL PRIMARY KEY,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 firebase_ref_id VARCHAR(255) NOT NULL UNIQUE,
                 filename VARCHAR(255) NOT NULL,
-                word_count INTEGER DEFAULT 0,  -- <--- New Column
+                word_count INTEGER DEFAULT 0,
+                sentiment_score REAL DEFAULT 0.0,
                 upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         """)
-        
-        # Try to add the column to existing tables (fails silently if exists)
+
+        # Migration: Add columns to existing table if they don't exist
         try:
-            cur.execute("ALTER TABLE notes_metadata ADD COLUMN word_count INTEGER DEFAULT 0;")
-        except:
-            conn.rollback() # Ignore error if column exists
+            cur.execute("ALTER TABLE notes_metadata ADD COLUMN IF NOT EXISTS word_count INTEGER DEFAULT 0;")
+            cur.execute("ALTER TABLE notes_metadata ADD COLUMN IF NOT EXISTS sentiment_score REAL DEFAULT 0.0;")
+        except Exception as e:
+            conn.rollback() # If error, rollback and continue
         
-        # Insert with the new word_count
+        # Insert with the new data
         cur.execute("""
-            INSERT INTO notes_metadata (user_id, firebase_ref_id, filename, word_count)
-            VALUES (%s, %s, %s, %s);
-        """, (sql_user_id, firebase_doc_id, file.filename, word_count))
+            INSERT INTO notes_metadata (user_id, firebase_ref_id, filename, word_count, sentiment_score)
+            VALUES (%s, %s, %s, %s, %s);
+        """, (sql_user_id, firebase_doc_id, file.filename, word_count, sentiment))
         
         conn.commit()
         cur.close()

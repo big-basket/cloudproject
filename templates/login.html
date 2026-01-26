@@ -40,7 +40,8 @@
   // 2. Initialize
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
-
+  auth.signOut();
+  
   // 3. Login Event
   document.getElementById('loginBtn').addEventListener('click', async () => {
       const email = document.getElementById('email').value;

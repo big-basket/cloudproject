@@ -317,10 +317,17 @@ def rename_note():
     except Exception as e:
         return f"Rename failed: {str(e)}"
     
-    
+
 @app.route('/login')
 def login():
     return render_template('login.html', firebase_conf=firebaseConfigData)
+
+
+@app.route('/logout')
+def logout():
+    session.clear()
+    
+    return redirect(url_for('login'))
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)

@@ -2,7 +2,16 @@ import os
 import psycopg2
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, session
 import firebase_admin
-from firebase_admin import credentials, auth
+from firebase_admin import credentials, auth, firestore
+
+firebaseConfigData = {
+    "apiKey": "AIzaSyAz0rkLMexk1IWZ9fd6OGvmyJRi_wAf2iI",
+    "authDomain": "cloud-project-notes.firebaseapp.com",
+    "projectId": "cloud-project-notes",
+    "storageBucket": "cloud-project-notes.firebasestorage.app",
+    "messagingSenderId": "647594197509",
+    "appId": "1:647594197509:web:b472d6f1979b4d40cc926c"
+}
 
 app = Flask(__name__)
 app.secret_key = "REPLACE_WITH_A_REAL_SECRET_KEY"  
@@ -39,23 +48,71 @@ if not firebase_admin._apps:
     cred = credentials.Certificate(firebaseCredFilename)
     firebase_admin.initialize_app(cred)
 
+db = firestore.client()
+
 # ROUTES 
 
 @app.route('/')
 def home():
     return redirect(url_for('login'))
 
+@app.route('/upload', methods=['POST'])
+def upload_file():
+    if 'user_uid' not in session:
+        return redirect(url_for('login'))
+
+    if 'file' not in request.files:
+        return "No file part"
+        
+    file = request.files['file']
+    if file.filename == '':
+        return "No selected file"
+
+    try:
+        file_content = file.read().decode('utf-8')
+        
+        doc_ref = db.collection('note_contents').document()
+        doc_ref.set({
+            'content': file_content,
+            'original_name': file.filename
+        })
+        
+        firebase_doc_id = doc_ref.id 
+
+        conn = get_db_connection()
+        cur = conn.cursor()
+        
+        cur.execute("SELECT id FROM users WHERE firebase_uid = %s", (session['user_uid'],))
+        sql_user_id = cur.fetchone()[0]
+        
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS notes_metadata (
+                id SERIAL PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                firebase_ref_id VARCHAR(255) NOT NULL UNIQUE,
+                filename VARCHAR(255) NOT NULL,
+                upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+
+        cur.execute("""
+            INSERT INTO notes_metadata (user_id, firebase_ref_id, filename)
+            VALUES (%s, %s, %s);
+        """, (sql_user_id, firebase_doc_id, file.filename))
+        
+        conn.commit()
+        cur.close()
+        conn.close()
+        
+        return redirect(url_for('dashboard'))
+
+    except Exception as e:
+        print(e)
+        return f"Upload Failed: {str(e)}"
+    
 @app.route('/register')
 def register():
-    firebase_conf = {
-        "apiKey": "AIzaSyAz0rkLMexk1IWZ9fd6OGvmyJRi_wAf2iI",
-        "authDomain": "cloud-project-notes.firebaseapp.com",
-        "projectId": "cloud-project-notes",
-        "storageBucket": "cloud-project-notes.firebasestorage.app",
-        "messagingSenderId": "647594197509",
-        "appId": "1:647594197509:web:b472d6f1979b4d40cc926c"
-    }
-    return render_template('register.html', firebase_conf=firebase_conf)
+    return render_template('register.html', firebase_conf=firebaseConfigData)
 
 @app.route('/auth_sync', methods=['POST'])
 def auth_sync():
@@ -64,12 +121,10 @@ def auth_sync():
         return jsonify({'error': 'No token provided'}), 400
 
     try:
-        # Verify token with Firebase Admin
         decoded_token = auth.verify_id_token(token)
         uid = decoded_token['uid']
         email = decoded_token['email']
 
-        # Sync to Neon Database
         conn = get_db_connection()
         cur = conn.cursor()
         
@@ -83,7 +138,6 @@ def auth_sync():
             );
         """)
         
-        # Insert user 
         cur.execute("""
             INSERT INTO users (firebase_uid, email) 
             VALUES (%s, %s)
@@ -105,11 +159,92 @@ def auth_sync():
 def dashboard():
     if 'user_uid' not in session:
         return redirect(url_for('login'))
-    return render_template('dashboard.html')
 
+    user_uid = session['user_uid']
+    
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        
+        cur.execute("SELECT id FROM users WHERE firebase_uid = %s", (user_uid,))
+        user_row = cur.fetchone()
+        
+        if not user_row:
+            return redirect(url_for('logout')) 
+            
+        sql_user_id = user_row[0]
+      
+        cur.execute("""
+            SELECT id, filename, upload_date 
+            FROM notes_metadata 
+            WHERE user_id = %s 
+            ORDER BY upload_date DESC;
+        """, (sql_user_id,))
+        
+        rows = cur.fetchall()
+        
+        notes = []
+        for row in rows:
+            notes.append({
+                'id': row[0],
+                'filename': row[1],
+                'upload_date': row[2].strftime('%Y-%m-%d %H:%M')
+            })
+            
+        cur.close()
+        conn.close()
+        
+        return render_template('dashboard.html', notes=notes)
+
+    except Exception as e:
+        return f"Error loading dashboard: {str(e)}"
+
+@app.route('/get_note/<int:note_id>')
+def get_note(note_id):
+    if 'user_uid' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+
+        cur.execute("SELECT id FROM users WHERE firebase_uid = %s", (session['user_uid'],))
+        user_row = cur.fetchone()
+        if not user_row:
+            return jsonify({'error': 'User not found'}), 404
+        sql_user_id = user_row[0]
+
+        cur.execute("""
+            SELECT filename, firebase_ref_id 
+            FROM notes_metadata 
+            WHERE id = %s AND user_id = %s
+        """, (note_id, sql_user_id))
+        
+        note_row = cur.fetchone()
+        cur.close()
+        conn.close()
+
+        if not note_row:
+            return jsonify({'error': 'Note not found'}), 404
+
+        filename = note_row[0]
+        firebase_ref_id = note_row[1]
+
+        doc_ref = db.collection('note_contents').document(firebase_ref_id)
+        doc = doc_ref.get()
+
+        if doc.exists:
+            content = doc.to_dict().get('content', '')
+            return jsonify({'filename': filename, 'content': content})
+        else:
+            return jsonify({'error': 'Content missing in Firebase'}), 404
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+    
 @app.route('/login')
 def login():
-    return render_template('login.html')
+    return render_template('login.html', firebase_conf=firebaseConfigData)
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)
